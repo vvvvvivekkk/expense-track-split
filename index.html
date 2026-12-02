@@ -862,10 +862,10 @@ var API_TOKEN = ""; // leave "" unless you set SHARED_TOKEN in Code.gs
       // request the payee must accept. Admin can settle on anyone's behalf.
       if(canSettle() && (t.from===me || isAdmin())){
         var act=document.createElement("span"); act.className="act";
-        var pend=pendingSettleFrom(t.from);
+        var pend=pendingSettleFor(t.from, t.to);
         if(pend){
           var w=document.createElement("span"); w.className="hint"; w.style.fontSize=".72rem"; w.style.color="var(--muted)";
-          w.textContent="waiting for "+nameOf(pend.to); act.appendChild(w);
+          w.textContent="waiting for "+nameOf(pend.approvers[0]||t.to); act.appendChild(w);
         } else {
           var btn=document.createElement("button"); btn.className="markpaid"; btn.type="button";
           btn.textContent = (t.from===me) ? "Settle" : "Settle for "+nameOf(t.from);
@@ -885,12 +885,14 @@ var API_TOKEN = ""; // leave "" unless you set SHARED_TOKEN in Code.gs
   function myOutgoing(){ return requests.filter(function(r){ return r.status==="pending" && r.from===me; }); }
   function pendingDeleteFor(settleId){ for(var i=0;i<requests.length;i++){ var r=requests[i]; if(r.status==="pending" && r.kind==="deleteSettlement" && r.targetId===settleId) return r; } return null; }
 
+  function pendingSettleFor(from,to){ for(var i=0;i<requests.length;i++){ var r=requests[i]; if(r.status==="pending" && r.kind==="settle" && r.from===from && r.to===to) return r; } return null; }
   function sendSettleRequest(from,to,amtMinor){
     if(!canSettle()){ toast("Log in to settle."); return; }
-    if(from!==me && !isAdmin()){ toast("You can only settle your own debt."); return; }
-    if(pendingSettleFrom(from)){ toast("There's already a settle request waiting for "+nameOf(from)+"."); return; }
+    if(from!==me && to!==me && !isAdmin()){ toast("You can only settle debts you're part of."); return; }
+    if(pendingSettleFor(from,to)){ toast("There's already a pending settle for this."); return; }
+    var approver = (from===me) ? to : (to===me) ? from : to;  // whoever didn't start it confirms
     withServer({action:"addSettleRequest", from:from, to:to, amount:amtMinor/100, note:nameOf(from)+" paid "+nameOf(to)},
-      "Settle request sent to "+nameOf(to)+".");
+      "Settle request sent to "+nameOf(approver)+" to confirm.");
   }
   function requestDeleteSettlement(settleId){
     if(!canEdit()){ toast("View-only — you can't do that."); return; }
@@ -902,7 +904,12 @@ var API_TOKEN = ""; // leave "" unless you set SHARED_TOKEN in Code.gs
   }
 
   function reqLabel(r){
-    if(r.kind==="settle") return nameOf(r.from)+" says they paid you "+fmt(Math.round(r.amount*100));
+    if(r.kind==="settle"){
+      // r.from paid r.to. The approver (me) is whichever party didn't start it.
+      if(me===r.to) return nameOf(r.from)+" says they paid you "+fmt(Math.round(r.amount*100));     // I'm the payee: confirm I received it
+      if(me===r.from) return nameOf(r.to)+" says you paid them "+fmt(Math.round(r.amount*100));      // I'm the payer: confirm I paid
+      return nameOf(r.from)+" paid "+nameOf(r.to)+" "+fmt(Math.round(r.amount*100));                 // admin viewing
+    }
     // deleteSettlement
     return nameOf(r.from)+" wants to delete a settlement of "+fmt(Math.round(r.amount*100));
   }
@@ -1001,6 +1008,21 @@ var API_TOKEN = ""; // leave "" unless you set SHARED_TOKEN in Code.gs
         var amt=document.createElement("div"); amt.className="amt num";
         amt.textContent=(r.net<0?"-":"")+fmt(Math.abs(r.net));
         row.appendChild(ic); row.appendChild(txt); row.appendChild(amt);
+        // Per-person settle: you can clear your own debts here (admin can do anyone's).
+        // Outgoing (you owe them) -> they confirm. Incoming (they owe you) -> "they paid me", they confirm.
+        if(canSettle() && (id===me || isAdmin()) && r.net!==0){
+          var payFrom = r.net<0 ? id : r.id;     // the one who pays
+          var payTo   = r.net<0 ? r.id : id;      // the one who receives
+          var pend = pendingSettleFor(payFrom, payTo);
+          var sbtn = document.createElement("button"); sbtn.type="button"; sbtn.className="markpaid";
+          sbtn.style.marginLeft="8px"; sbtn.style.padding="5px 10px"; sbtn.style.fontSize=".72rem"; sbtn.style.whiteSpace="nowrap";
+          if(pend){ sbtn.disabled=true; sbtn.textContent="pending"; sbtn.style.opacity=".55"; }
+          else {
+            sbtn.textContent = r.net<0 ? "Settle" : "Mark paid";
+            (function(pf,pt,amtMinor){ sbtn.addEventListener("click", function(){ sendSettleRequest(pf, pt, amtMinor); }); })(payFrom, payTo, Math.abs(r.net));
+          }
+          row.appendChild(sbtn);
+        }
         wrap.appendChild(row);
       });
     } else {

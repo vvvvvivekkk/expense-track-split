@@ -396,17 +396,24 @@ function readRequests_() {
 // person-by-person: settle a debt YOU owe. The payee must accept.
 function addSettleRequest_(session, b) {
   var from = String(b.from || ""), to = String(b.to || "");
-  if (from !== session.id && session.role !== "admin") throw new Error("you can only settle your own debt");
+  // "from" paid "to". You may start this if you're EITHER party (or an admin):
+  //   - payer (from): "I paid them"      -> the payee confirms
+  //   - payee (to):   "they paid me"     -> the payer confirms
+  // Whoever didn't start it is the approver. Admin acting for others -> payee confirms.
+  var isParty = (from === session.id || to === session.id);
+  if (!isParty && session.role !== "admin") throw new Error("you can only settle debts you're part of");
   var amount = Number(b.amount);
   if (!(amount > 0)) throw new Error("amount must be greater than zero");
   if (!from || !to) throw new Error("from and to required");
   if (from === to) throw new Error("from and to must differ");
-  var pending = readRequests_().filter(function (r) { return r.status === "pending" && r.kind === "settle" && r.from === from; });
-  if (pending.length) throw new Error("you already have a settle request waiting to be accepted");
+  var approver = (session.id === from) ? to : (session.id === to) ? from : to;
+  // one pending settle per debt pair (same direction)
+  var dup = readRequests_().filter(function (r) { return r.status === "pending" && r.kind === "settle" && r.from === from && r.to === to; });
+  if (dup.length) throw new Error("there's already a pending settle for this");
   appendObj_(REQUEST_TAB, REQUEST_HEADERS, {
     id: newId_(), kind: "settle", from: from, to: to, amount: amount,
     date: dateText_(b.date || ""), note: String(b.note || "").slice(0, 120),
-    targetId: "", approvers: to, approved: "", status: "pending", createdAt: Date.now()
+    targetId: "", approvers: approver, approved: "", status: "pending", createdAt: Date.now()
   });
 }
 
